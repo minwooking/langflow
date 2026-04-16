@@ -27,10 +27,13 @@ jest.mock("@/stores/alertStore", () => ({
     }),
 }));
 
+const mockFlowStoreSetState = jest.fn();
+
 jest.mock("@/stores/flowStore", () => {
   const useFlowStore = (selector: any) =>
     selector ? selector(flowStoreState) : flowStoreState;
   useFlowStore.getState = () => flowStoreState;
+  useFlowStore.setState = (...args: any[]) => mockFlowStoreSetState(...args);
 
   return {
     __esModule: true,
@@ -126,7 +129,16 @@ describe("useSaveFlow", () => {
     );
     expect(mockSetSaveLoading).toHaveBeenCalledWith(true);
     expect(mockSetSaveLoading).toHaveBeenCalledWith(false);
-    expect(mockSetCurrentFlow).toHaveBeenCalled();
+    // Save success merges server metadata into flowStore.currentFlow but
+    // preserves the live canvas data to prevent stale overwrites.
+    expect(mockFlowStoreSetState).toHaveBeenCalledWith(
+      expect.objectContaining({
+        currentFlow: expect.objectContaining({
+          id: "flow-1",
+          data: flowStoreState.currentFlow.data,
+        }),
+      }),
+    );
   });
 
   it("should_update_store_flow_folder_id_when_moved_via_drag_drop_from_dashboard", async () => {

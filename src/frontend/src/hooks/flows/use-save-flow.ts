@@ -11,7 +11,6 @@ const useSaveFlow = () => {
   const setFlows = useFlowsManagerStore((state) => state.setFlows);
   const setErrorData = useAlertStore((state) => state.setErrorData);
   const setSaveLoading = useFlowsManagerStore((state) => state.setSaveLoading);
-  const setCurrentFlow = useFlowStore((state) => state.setCurrentFlow);
 
   const { mutate: getFlow } = useGetFlow();
   const { mutate } = usePatchUpdateFlow();
@@ -19,15 +18,32 @@ const useSaveFlow = () => {
   const saveFlow = async (flow?: FlowType): Promise<void> => {
     const currentFlow = useFlowStore.getState().currentFlow;
     const currentSavedFlow = useFlowsManagerStore.getState().currentFlow;
+    const nodes = useFlowStore.getState().nodes;
+    const edges = useFlowStore.getState().edges;
+    const reactFlowInstance = useFlowStore.getState().reactFlowInstance;
+
+    // Build comparison state from the actual canvas nodes/edges, not from
+    // currentFlow.data which can be stale after a save response overwrites it.
+    const currentCanvasState = flow || (currentFlow ? {
+      ...currentFlow,
+      data: {
+        ...currentFlow.data,
+        nodes,
+        edges,
+        viewport: reactFlowInstance?.getViewport() ?? currentFlow.data?.viewport ?? {
+          zoom: 1,
+          x: 0,
+          y: 0,
+        },
+      },
+    } : undefined);
+
     if (
-      customStringify(flow || currentFlow) !== customStringify(currentSavedFlow)
+      customStringify(currentCanvasState) !== customStringify(currentSavedFlow)
     ) {
       setSaveLoading(true);
 
       const flowData = currentFlow?.data;
-      const nodes = useFlowStore.getState().nodes;
-      const edges = useFlowStore.getState().edges;
-      const reactFlowInstance = useFlowStore.getState().reactFlowInstance;
 
       return new Promise<void>((resolve, reject) => {
         if (currentFlow) {
@@ -94,12 +110,23 @@ const useSaveFlow = () => {
                       return flow;
                     }),
                   );
-                  // Only update useFlowStore.currentFlow when on the flow page.
-                  // When saving from the list page (e.g., renaming via settings modal),
-                  // setting this would leave stale unprocessed flow data in the store,
-                  // causing a crash when the user later navigates to the flow page.
+                  // Merge server metadata (updated_at, etc.) into
+                  // flowStore.currentFlow WITHOUT overwriting the canvas-managed
+                  // data (nodes/edges/viewport). Replacing data with the server
+                  // response would introduce a race condition: if the user made
+                  // changes while the save was in-flight, the response carries
+                  // stale data that overwrites the newer canvas state, causing
+                  // the next auto-save comparison to incorrectly skip the save.
                   if (useFlowStore.getState().onFlowPage) {
-                    setCurrentFlow(updatedFlow);
+                    const liveFlow = useFlowStore.getState().currentFlow;
+                    if (liveFlow) {
+                      useFlowStore.setState({
+                        currentFlow: {
+                          ...updatedFlow,
+                          data: liveFlow.data,
+                        },
+                      });
+                    }
                   }
                   resolve();
                 } else {
