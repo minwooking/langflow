@@ -7,6 +7,14 @@ import useFlowsManagerStore from "@/stores/flowsManagerStore";
 import type { AllNodeType, EdgeType, FlowType } from "@/types/flow";
 import { customStringify } from "@/utils/reactflowUtils";
 
+// Module-level monotonic sequence: every save call increments this and
+// captures its own sequence number. When a save's response arrives, we
+// only apply it to client state if it is still the latest. This prevents
+// an out-of-order older response from reverting the client to stale data
+// when concurrent saves complete in unexpected order (slow network, etc.).
+let saveSequence = 0;
+const latestSequenceByFlowId = new Map<string, number>();
+
 const useSaveFlow = () => {
   const setFlows = useFlowsManagerStore((state) => state.setFlows);
   const setErrorData = useAlertStore((state) => state.setErrorData);
@@ -86,6 +94,9 @@ const useSaveFlow = () => {
             endpoint_name,
             locked,
           } = flow;
+          const mySequence = ++saveSequence;
+          latestSequenceByFlowId.set(id, mySequence);
+
           mutate(
             {
               id,
@@ -98,6 +109,13 @@ const useSaveFlow = () => {
             },
             {
               onSuccess: (updatedFlow) => {
+                // Drop out-of-order responses: if a newer save for this
+                // flow has started, discard this response to avoid
+                // overwriting the newer client state with older data.
+                if (latestSequenceByFlowId.get(id) !== mySequence) {
+                  resolve();
+                  return;
+                }
                 const flows = useFlowsManagerStore.getState().flows;
                 setSaveLoading(false);
                 if (flows) {
@@ -138,6 +156,13 @@ const useSaveFlow = () => {
                 }
               },
               onError: (e: any) => {
+                // If a newer save has started, the user has already moved
+                // past this state. Don't surface a stale error toast for a
+                // save the user has effectively superseded.
+                if (latestSequenceByFlowId.get(id) !== mySequence) {
+                  reject(e);
+                  return;
+                }
                 const detail =
                   e.response?.data?.detail || e.message || "Unknown error";
                 setErrorData({

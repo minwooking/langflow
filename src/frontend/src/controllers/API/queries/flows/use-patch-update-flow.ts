@@ -44,6 +44,12 @@ export const usePatchUpdateFlow: useMutationFunctionType<
           queryKey: ["useGetFolder"],
         });
       },
+      // Disable retries: a retry sends the original (now stale) payload,
+      // which can land on the server AFTER a newer save and overwrite
+      // it with old data. Auto-save naturally re-attempts on the next
+      // user change, so transient network failures recover without the
+      // out-of-order risk.
+      retry: 0,
       ...options,
     });
 
